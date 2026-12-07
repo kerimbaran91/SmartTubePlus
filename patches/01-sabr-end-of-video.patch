@@ -1,0 +1,139 @@
+diff --git a/common/src/main/java/com/liskovsoft/smartyoutubetv2/common/app/models/playback/controllers/VideoLoaderController.java b/common/src/main/java/com/liskovsoft/smartyoutubetv2/common/app/models/playback/controllers/VideoLoaderController.java
+index fb1575c..40fabd1 100644
+--- a/common/src/main/java/com/liskovsoft/smartyoutubetv2/common/app/models/playback/controllers/VideoLoaderController.java
++++ b/common/src/main/java/com/liskovsoft/smartyoutubetv2/common/app/models/playback/controllers/VideoLoaderController.java
+@@ -50,8 +50,12 @@ public class VideoLoaderController extends BasePlayerController {
+             getPlayer().restartEngine(); // properly save position of the current track
+         }
+     };
++    // The video and position of the last onPlayEnd(). SABR may stop short of the duration,
++    // so "position >= duration" alone is not a reliable end check for the deferred action.
++    private Video mEndedVideo;
++    private long mEndedPositionMs = -1;
+     private final Runnable mOnApplyPlaybackMode = () -> {
+-        if (getPlayer() != null && getPlayer().getPositionMs() >= getPlayer().getDurationMs()) {
++        if (getPlayer() != null && (getPlayer().getPositionMs() >= getPlayer().getDurationMs() || isEndedAtCurrentPosition())) {
+             applyPlaybackMode(getPlaybackMode());
+         }
+     };
+@@ -174,6 +178,9 @@ public class VideoLoaderController extends BasePlayerController {
+             return;
+         }
+ 
++        mEndedVideo = getVideo();
++        mEndedPositionMs = getPlayer().getPositionMs();
++
+         // Stop the playback if the user is browsing options or reading comments
+         int playbackMode = getPlaybackMode();
+         if (getAppDialogPresenter().isDialogShown() && !getAppDialogPresenter().isOverlay() && playbackMode != PlayerConstants.PLAYBACK_MODE_ONE) {
+@@ -578,7 +585,15 @@ public class VideoLoaderController extends BasePlayerController {
+         //}
+     }
+ 
+-    private int getPlaybackMode() {
++    /**
++     * True when onPlayEnd() was called for the current video and the user did not seek or change the video since.
++     */
++    private boolean isEndedAtCurrentPosition() {
++        return getPlayer() != null && mEndedVideo != null && mEndedVideo == getVideo()
++                && Math.abs(getPlayer().getPositionMs() - mEndedPositionMs) < 1_000;
++    }
++
++    int getPlaybackMode() {
+         int playbackMode = getPlayerData().getPlaybackMode();
+ 
+         Video video = getVideo();
+diff --git a/exoplayer-amzn-2.10.6/library/sabr/src/main/java/com/google/android/exoplayer2/source/sabr/DefaultSabrChunkSource.java b/exoplayer-amzn-2.10.6/library/sabr/src/main/java/com/google/android/exoplayer2/source/sabr/DefaultSabrChunkSource.java
+index a80a43a..02a57eb 100644
+--- a/exoplayer-amzn-2.10.6/library/sabr/src/main/java/com/google/android/exoplayer2/source/sabr/DefaultSabrChunkSource.java
++++ b/exoplayer-amzn-2.10.6/library/sabr/src/main/java/com/google/android/exoplayer2/source/sabr/DefaultSabrChunkSource.java
+@@ -129,6 +129,10 @@ public class DefaultSabrChunkSource implements SabrChunkSource {
+      */
+     private static final long MAX_INIT_WAIT_MS = 15_000;
+     @Nullable private static volatile LiveHeadWaitListener liveHeadWaitListener;
++    // The server may never send the tail of the last segment (up to ~1-2 s on some videos).
++    // Inside this window, repeated requests that add no media mean the stream is over.
++    private static final long END_EMPTY_RESPONSE_WINDOW_US = 3_000_000L; // 3 seconds
++    private static final int END_EMPTY_RESPONSE_MAX_COUNT = 2;
+     private final LoaderErrorThrower manifestLoaderErrorThrower;
+     private final int[] adaptationSetIndices;
+     private final int trackType;
+@@ -186,6 +190,10 @@ public class DefaultSabrChunkSource implements SabrChunkSource {
+      * a failed load is that chunk's
+      */
+     private int chunkSessionId;
++    private long nearEndLoadPositionUs = C.TIME_UNSET;
++    private int nearEndEmptyResponseCount;
++    // True when the last media request finished without an error (set in onChunkLoadCompleted)
++    private boolean lastMediaLoadSucceeded;
+ 
+     /**
+      * @param manifestLoaderErrorThrower Throws errors affecting loading of manifests.
+@@ -450,6 +458,12 @@ public class DefaultSabrChunkSource implements SabrChunkSource {
+             return;
+         }
+ 
++        if (isEmptyResponseAtEnd(loadPositionUs, periodDurationUs)) {
++            Log.w(TAG, "No more media from the server near the end. Ending the stream at " + C.usToMs(loadPositionUs) + "ms");
++            out.endOfStream = true;
++            return;
++        }
++
+         //if (representationHolder.getSegmentCount() == 0) {
+         //    // The index doesn't define any segments.
+         //    out.endOfStream = periodEnded;
+@@ -538,12 +552,44 @@ public class DefaultSabrChunkSource implements SabrChunkSource {
+                         seekTimeUs);
+     }
+ 
++    /**
++     * getNextChunk() is called only when no load is running. If the previous request completed successfully
++     * and the load position did not move, that request added no media. Near the end this means the server
++     * has nothing more to send.<br/>
++     * Only successful responses count: a failed or cancelled request also leaves the position unchanged.
++     * The count starts again after an error, a backoff or any change of the load position (media progress or a seek).
++     */
++    private boolean isEmptyResponseAtEnd(long loadPositionUs, long periodDurationUs) {
++        boolean previousLoadSucceeded = lastMediaLoadSucceeded;
++        lastMediaLoadSucceeded = false; // each completed request is counted once
++
++        boolean isNearEnd = periodDurationUs != C.TIME_UNSET
++                && periodDurationUs - loadPositionUs <= END_EMPTY_RESPONSE_WINDOW_US;
++        boolean isBackoff = sabrStream != null && sabrStream.getBackoffTimeMs() > 0;
++
++        if (!isNearEnd || isBackoff || loadPositionUs != nearEndLoadPositionUs) {
++            nearEndLoadPositionUs = isNearEnd ? loadPositionUs : C.TIME_UNSET;
++            nearEndEmptyResponseCount = 0;
++            return false;
++        }
++
++        if (!previousLoadSucceeded) {
++            return false;
++        }
++
++        nearEndEmptyResponseCount++;
++        return nearEndEmptyResponseCount >= END_EMPTY_RESPONSE_MAX_COUNT;
++    }
++
+     @Override
+     public void onChunkLoadCompleted(Chunk chunk) {
+         if (chunk instanceof SessionWaitChunk) {
+             return; // it made no request
+         }
+ 
++        if (chunk instanceof MediaChunk) {
++            lastMediaLoadSucceeded = true;
++        }
+         if (chunk instanceof InitializationChunk) {
+             InitializationChunk initializationChunk = (InitializationChunk) chunk;
+             int trackIndex = trackSelection.indexOf(initializationChunk.trackFormat);
+@@ -607,6 +653,9 @@ public class DefaultSabrChunkSource implements SabrChunkSource {
+ 
+         // Refused with HTTP 401 or 403: the same, kept for the app by the error (see SabrRefusedRequest)
+         SabrRefusedRequest.onLoadError(e, manifest.getLastRequest(trackType), manifest.getSessionAgeMs());
++        // A failed request is not an empty response: start the near-end count again
++        lastMediaLoadSucceeded = false;
++        nearEndEmptyResponseCount = 0;
+ 
+         // A reload request is not a transport failure. Handing it back as "handled" would
+         // retry the very same request at full speed. Let it fall through to the

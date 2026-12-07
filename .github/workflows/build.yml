@@ -1,0 +1,183 @@
+name: SmartTube+ bauen
+
+on:
+  # Täglich prüfen, ob es beim Original neuen Code gibt (04:17 Uhr deutscher Zeit)
+  schedule:
+    - cron: '17 3 * * *'
+  # Von Hand starten (Actions -> SmartTube+ bauen -> Run workflow)
+  workflow_dispatch:
+    inputs:
+      changelog:
+        description: 'Text für die Update-Anzeige (leer = automatisch)'
+        required: false
+        default: ''
+  # Bei Änderungen an Patches / Skripten / diesem Ablauf
+  push:
+    branches: [ main ]
+    paths:
+      - 'patches/**'
+      - 'scripts/**'
+      - '.github/workflows/**'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: smarttubeplus-build
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - name: SmartTube+ Repo holen
+        uses: actions/checkout@v4
+
+      - name: Neuen Code beim Original prüfen
+        id: check
+        run: |
+          UP_SHA=$(git ls-remote https://github.com/yuliskov/SmartTube.git refs/heads/master | cut -f1)
+          LAST_SHA=$(cat state/upstream.sha 2>/dev/null || echo none)
+          echo "up_sha=$UP_SHA" >> "$GITHUB_OUTPUT"
+          echo "Original: $UP_SHA / zuletzt gebaut: $LAST_SHA"
+          if [ "$GITHUB_EVENT_NAME" = "schedule" ] && [ "$UP_SHA" = "$LAST_SHA" ]; then
+            echo "Nichts Neues beim Original - kein Bau nötig."
+            echo "build=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "build=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Schlüssel-Passwort vorhanden?
+        if: steps.check.outputs.build == 'true'
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+        run: |
+          if [ -z "$KEYSTORE_PASSWORD" ]; then
+            echo "::error::Das Secret KEYSTORE_PASSWORD fehlt (Settings -> Secrets and variables -> Actions)."
+            exit 1
+          fi
+
+      - name: Original-Code holen
+        if: steps.check.outputs.build == 'true'
+        run: |
+          git clone --depth 1 --recurse-submodules --shallow-submodules https://github.com/yuliskov/SmartTube.git upstream
+          cd upstream
+          echo "Gebaut wird Original-Stand $(git rev-parse HEAD)"
+
+      - name: Versionsnummer festlegen
+        if: steps.check.outputs.build == 'true'
+        id: ver
+        run: |
+          N=$(cat state/next_build 2>/dev/null || echo 0)
+          VNAME="1.$N"
+          VCODE=$((300000 + N))
+          UP_VNAME=$(grep -m1 'versionName "' upstream/smarttubetv/build.gradle | sed 's/.*versionName "\([^"]*\)".*/\1/')
+          echo "n=$N" >> "$GITHUB_OUTPUT"
+          echo "vname=$VNAME" >> "$GITHUB_OUTPUT"
+          echo "vcode=$VCODE" >> "$GITHUB_OUTPUT"
+          echo "up_vname=$UP_VNAME" >> "$GITHUB_OUTPUT"
+          echo "SmartTube+ $VNAME (Code $VCODE), Original $UP_VNAME"
+
+      - name: In SmartTube+ verwandeln (Name, Paket, Korrektur, Updates)
+        if: steps.check.outputs.build == 'true'
+        run: bash scripts/apply-plus.sh upstream "${{ steps.ver.outputs.vcode }}" "${{ steps.ver.outputs.vname }}"
+
+      - name: Java 17
+        if: steps.check.outputs.build == 'true'
+        uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+
+      - name: Gradle-Cache
+        if: steps.check.outputs.build == 'true'
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ hashFiles('upstream/**/*.gradle', 'upstream/gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: gradle-
+
+      - name: Signatur einrichten
+        if: steps.check.outputs.build == 'true'
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+        run: |
+          {
+            echo "storePassword=$KEYSTORE_PASSWORD"
+            echo "keyAlias=smarttubeplus"
+            echo "keyPassword=$KEYSTORE_PASSWORD"
+            echo "storeFile=$GITHUB_WORKSPACE/keystore/smarttubeplus.p12"
+          } > upstream/keystore.properties
+
+      - name: APK bauen
+        if: steps.check.outputs.build == 'true'
+        run: |
+          cd upstream
+          chmod +x gradlew
+          ./gradlew assembleStbetaRelease --no-daemon --stacktrace
+
+      - name: APKs umbenennen und prüfen
+        if: steps.check.outputs.build == 'true'
+        run: |
+          V="${{ steps.ver.outputs.vname }}"
+          mkdir -p out
+          for abi in armeabi-v7a arm64-v8a x86 universal; do
+            f=$(ls upstream/smarttubetv/build/outputs/apk/stbeta/release/*_${abi}.apk)
+            cp "$f" "out/SmartTubePlus_v${V}_${abi}.apk"
+          done
+          ls -la out
+          BT=$(ls -d $ANDROID_HOME/build-tools/* | sort -V | tail -1)
+          "$BT/aapt2" dump badging "out/SmartTubePlus_v${V}_universal.apk" | grep -E "^package:|application-label:"
+          "$BT/apksigner" verify --print-certs "out/SmartTubePlus_v${V}_universal.apk" | head -3
+
+      - name: Text für die Update-Anzeige
+        if: steps.check.outputs.build == 'true'
+        id: log
+        env:
+          INPUT_TXT: ${{ github.event.inputs.changelog }}
+        run: |
+          TXT="$INPUT_TXT"
+          if [ -z "$TXT" ]; then
+            if [ "${{ steps.ver.outputs.n }}" = "0" ]; then
+              TXT="Erste Version von SmartTube+ (Basis: SmartTube ${{ steps.ver.outputs.up_vname }}). Nach dem Videoende startet sofort das nächste Video."
+            else
+              TXT="Automatisch aktualisiert auf SmartTube ${{ steps.ver.outputs.up_vname }}."
+            fi
+          fi
+          echo "text=$TXT" >> "$GITHUB_OUTPUT"
+
+      - name: Version auf GitHub veröffentlichen
+        if: steps.check.outputs.build == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TXT: ${{ steps.log.outputs.text }}
+        run: |
+          V="${{ steps.ver.outputs.vname }}"
+          gh release create "v$V" out/*.apk \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "SmartTube+ $V" \
+            --notes "$TXT
+
+          Basis: SmartTube ${{ steps.ver.outputs.up_vname }} (${{ steps.check.outputs.up_sha }})
+
+          Für den TV-Stick: die Datei mit **universal** nehmen."
+
+      - name: Update-Info und Stand speichern
+        if: steps.check.outputs.build == 'true'
+        env:
+          TXT: ${{ steps.log.outputs.text }}
+        run: |
+          python3 scripts/update_json.py "${{ steps.ver.outputs.vname }}" "${{ steps.ver.outputs.vcode }}" "$TXT"
+          echo "${{ steps.check.outputs.up_sha }}" > state/upstream.sha
+          echo $(( ${{ steps.ver.outputs.n }} + 1 )) > state/next_build
+          git config user.name "SmartTube+ Bot"
+          git config user.email "actions@users.noreply.github.com"
+          git add update/smarttubeplus.json state/
+          git commit -m "SmartTube+ ${{ steps.ver.outputs.vname }} veröffentlicht"
+          for i in 1 2 3; do
+            git pull --rebase origin main && git push origin HEAD:main && break
+            sleep 5
+          done
