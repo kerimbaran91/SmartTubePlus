@@ -1,0 +1,81 @@
+diff --git a/smarttubetv/src/main/java/com/liskovsoft/smartyoutubetv2/tv/presenter/VideoCardPresenter.java b/smarttubetv/src/main/java/com/liskovsoft/smartyoutubetv2/tv/presenter/VideoCardPresenter.java
+index 222cdeb..864e8dc 100644
+--- a/smarttubetv/src/main/java/com/liskovsoft/smartyoutubetv2/tv/presenter/VideoCardPresenter.java
++++ b/smarttubetv/src/main/java/com/liskovsoft/smartyoutubetv2/tv/presenter/VideoCardPresenter.java
+@@ -45,10 +45,13 @@ public class VideoCardPresenter extends LongClickPresenter {
+     private int mSelectedBackgroundColor = -1;
+     private int mSelectedTextColor = -1;
+     // SmartTube+: YouTube look (no card background, white title, grey info line, white frame around the focused thumbnail)
+-    private static final float YT_TITLE_TEXT_SCALE = 1.2f;
+-    private static final float YT_CONTENT_TEXT_SCALE = 1.1f;
+-    private static final int YT_CORNER_RADIUS_DP = 10;
+-    private static final int YT_FRAME_WIDTH_DP = 3;
++    // Measured on the YouTube TV app: a card is about 37.7% of the screen width, 16:9
++    private static final float YT_CARD_WIDTH_FRACTION = 0.377f;
++    private static final float YT_TITLE_TEXT_SCALE = 1.05f;
++    private static final float YT_CONTENT_TEXT_SCALE = 1.15f;
++    private static final int YT_CORNER_RADIUS_DP = 8;
++    private static final int YT_FRAME_WIDTH_DP = 4;
++    private boolean mIsYouTubeSize;
+     private static final int YT_CONTENT_TEXT_COLOR = 0xFFAAAAAA;
+     private int mCardPreviewType;
+     private int mThumbQuality;
+@@ -248,7 +251,20 @@ public class VideoCardPresenter extends LongClickPresenter {
+         mHeight = dimens.second;
+     }
+     
++    /**
++     * SmartTube+: big cards like in the YouTube app (used in the rows of the home screen and search)
++     */
++    public void enableYouTubeSize() {
++        mIsYouTubeSize = true;
++    }
++
+     protected Pair<Integer, Integer> getCardDimensPx(Context context) {
++        if (mIsYouTubeSize) {
++            int screenWidthPx = context.getResources().getDisplayMetrics().widthPixels;
++            int widthPx = Math.round(screenWidthPx * YT_CARD_WIDTH_FRACTION);
++            return new Pair<>(widthPx, Math.round(widthPx * 9f / 16f));
++        }
++
+         return GridFragmentHelper.getCardDimensPx(context, R.dimen.card_width, R.dimen.card_height, MainUIData.instance(context).getVideoGridScale());
+     }
+ 
+diff --git a/smarttubetv/src/main/java/com/liskovsoft/smartyoutubetv2/tv/ui/browse/video/MultipleRowsFragment.java b/smarttubetv/src/main/java/com/liskovsoft/smartyoutubetv2/tv/ui/browse/video/MultipleRowsFragment.java
+index ab21c3e..0b08760 100644
+--- a/smarttubetv/src/main/java/com/liskovsoft/smartyoutubetv2/tv/ui/browse/video/MultipleRowsFragment.java
++++ b/smarttubetv/src/main/java/com/liskovsoft/smartyoutubetv2/tv/ui/browse/video/MultipleRowsFragment.java
+@@ -59,6 +59,7 @@ public abstract class MultipleRowsFragment extends RowsSupportFragment implement
+         
+         mMainPresenter = getMainPresenter();
+         mCardPresenter = new VideoCardPresenter();
++        mCardPresenter.enableYouTubeSize(); // SmartTube+
+         mShortsPresenter = new ShortsCardPresenter();
+         mBackgroundManager = ((LeanbackActivity) getActivity()).getBackgroundManager();
+ 
+diff --git a/smarttubetv/src/main/java/com/liskovsoft/smartyoutubetv2/tv/ui/search/tags/SearchTagsFragment.java b/smarttubetv/src/main/java/com/liskovsoft/smartyoutubetv2/tv/ui/search/tags/SearchTagsFragment.java
+index cc6f2b3..5edcb87 100644
+--- a/smarttubetv/src/main/java/com/liskovsoft/smartyoutubetv2/tv/ui/search/tags/SearchTagsFragment.java
++++ b/smarttubetv/src/main/java/com/liskovsoft/smartyoutubetv2/tv/ui/search/tags/SearchTagsFragment.java
+@@ -58,6 +58,7 @@ public class SearchTagsFragment extends SearchTagsFragmentBase {
+         mSearchPresenter = SearchPresenter.instance(getContext());
+         mSearchPresenter.setView(this);
+         mCardPresenter = new VideoCardPresenter();
++        mCardPresenter.enableYouTubeSize(); // SmartTube+
+         mShortsPresenter = new ShortsCardPresenter();
+         mSearchGroupAdapters = new HashMap<>();
+         mSearchData = SearchData.instance(getContext());
+diff --git a/smarttubetv/src/main/res/values/smarttubeplus_overrides.xml b/smarttubetv/src/main/res/values/smarttubeplus_overrides.xml
+new file mode 100644
+index 0000000..c72999e
+--- /dev/null
++++ b/smarttubetv/src/main/res/values/smarttubeplus_overrides.xml
+@@ -0,0 +1,8 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!-- SmartTube+: sizes like in the YouTube TV app -->
++<resources>
++    <!-- The focused card grows only a little (before: 110%) -->
++    <item name="lb_focus_zoom_factor_small" type="fraction">103%</item>
++    <!-- Smaller row titles ("Empfohlen", before: 20sp) -->
++    <dimen name="lb_browse_header_text_size">15sp</dimen>
++</resources>
