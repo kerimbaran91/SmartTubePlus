@@ -15,17 +15,30 @@ cd "$UP"
 fail() { echo "::error::$1"; exit 1; }
 
 # 1) Korrekturen (Patches). Schon im Original enthalten -> überspringen.
-for p in "$HERE"/patches/*.patch; do
-  [ -e "$p" ] || continue
-  name="$(basename "$p")"
-  if git apply --check -R "$p" 2>/dev/null; then
-    echo "Patch $name ist schon im Original enthalten - übersprungen"
-  elif git apply --check "$p" 2>/dev/null; then
-    git apply "$p"
-    echo "Patch $name angewendet"
-  else
-    fail "Patch $name passt nicht mehr auf den neuen Original-Code. Es wird nichts veröffentlicht."
-  fi
+apply_patches() { # patch-ordner ziel-ordner
+  local dir="$1" target="$2"
+  for p in "$dir"/*.patch; do
+    [ -e "$p" ] || continue
+    local name="$(basename "$p")"
+    if git -C "$target" apply --check -R "$p" 2>/dev/null; then
+      echo "Patch $name ist schon im Original enthalten - übersprungen"
+    elif git -C "$target" apply --check "$p" 2>/dev/null; then
+      git -C "$target" apply "$p"
+      echo "Patch $name angewendet ($target)"
+    else
+      git -C "$target" apply --check -v "$p" || true
+      fail "Patch $name passt nicht mehr auf den neuen Original-Code. Es wird nichts veröffentlicht."
+    fi
+  done
+}
+
+apply_patches "$HERE/patches" .
+# Patches für Untermodule (z. B. patches/MediaServiceCore/*.patch)
+for sub in "$HERE"/patches/*/; do
+  [ -d "$sub" ] || continue
+  m="$(basename "$sub")"
+  [ -d "$m" ] || fail "Untermodul $m fehlt"
+  apply_patches "$sub" "$m"
 done
 
 # Hilfsfunktion: ersetzen und prüfen, dass es wirklich geklappt hat

@@ -1,0 +1,167 @@
+diff --git a/mediaserviceinterfaces/src/main/java/com/liskovsoft/mediaserviceinterfaces/MediaItemService.java b/mediaserviceinterfaces/src/main/java/com/liskovsoft/mediaserviceinterfaces/MediaItemService.java
+index be26635..d7ebe6c 100644
+--- a/mediaserviceinterfaces/src/main/java/com/liskovsoft/mediaserviceinterfaces/MediaItemService.java
++++ b/mediaserviceinterfaces/src/main/java/com/liskovsoft/mediaserviceinterfaces/MediaItemService.java
+@@ -57,6 +57,10 @@ public interface MediaItemService {
+     Observable<MediaItemFormatInfo> getFormatInfoObserve(MediaItem item);
+     Observable<MediaItemFormatInfo> getFormatInfoObserve(String videoId);
+     Observable<MediaItemFormatInfo> getFormatInfoObserve(String videoId, String clickTrackingParams);
++    /**
++     * SmartTube+: loads the format info of the next video in advance (kept apart from the current video's one)
++     */
++    Observable<Boolean> preloadFormatInfoObserve(String videoId);
+     Observable<MediaItemStoryboard> getStoryboardObserve(MediaItem item);
+     Observable<MediaItemStoryboard> getStoryboardObserve(String videoId);
+     Observable<MediaItemMetadata> getMetadataObserve(MediaItem item);
+diff --git a/youtubeapi/src/main/java/com/liskovsoft/youtubeapi/app/AppService.java b/youtubeapi/src/main/java/com/liskovsoft/youtubeapi/app/AppService.java
+index 80664e5..33a2bd8 100644
+--- a/youtubeapi/src/main/java/com/liskovsoft/youtubeapi/app/AppService.java
++++ b/youtubeapi/src/main/java/com/liskovsoft/youtubeapi/app/AppService.java
+@@ -160,6 +160,20 @@ public class AppService {
+         mClientPlaybackNonce = null;
+     }
+ 
++    /**
++     * SmartTube+: current value without creating a new one (may be null)
++     */
++    public synchronized String peekClientPlaybackNonce() {
++        return mClientPlaybackNonce;
++    }
++
++    /**
++     * SmartTube+: restore a value (used by the next video preloading)
++     */
++    public synchronized void setClientPlaybackNonce(String clientPlaybackNonce) {
++        mClientPlaybackNonce = clientPlaybackNonce;
++    }
++
+     /**
+      * Constant used in {@link AuthApi}
+      */
+diff --git a/youtubeapi/src/main/java/com/liskovsoft/youtubeapi/service/YouTubeMediaItemService.java b/youtubeapi/src/main/java/com/liskovsoft/youtubeapi/service/YouTubeMediaItemService.java
+index 69c0a61..ba0cd8d 100644
+--- a/youtubeapi/src/main/java/com/liskovsoft/youtubeapi/service/YouTubeMediaItemService.java
++++ b/youtubeapi/src/main/java/com/liskovsoft/youtubeapi/service/YouTubeMediaItemService.java
+@@ -89,6 +89,11 @@ public class YouTubeMediaItemService implements MediaItemService {
+         return RxHelper.fromCallable(() -> getFormatInfo(videoId, clickTrackingParams));
+     }
+ 
++    @Override
++    public Observable<Boolean> preloadFormatInfoObserve(String videoId) {
++        return RxHelper.fromCallable(() -> FormatInfoWrapper.preloadFormatInfo(videoId));
++    }
++
+     @Override
+     public MediaItemStoryboard getStoryboard(MediaItem item) {
+         return getStoryboard(item.getVideoId());
+diff --git a/youtubeapi/src/main/java/com/liskovsoft/youtubeapi/service/internal/FormatInfoWrapper.kt b/youtubeapi/src/main/java/com/liskovsoft/youtubeapi/service/internal/FormatInfoWrapper.kt
+index 1959910..71c5f96 100644
+--- a/youtubeapi/src/main/java/com/liskovsoft/youtubeapi/service/internal/FormatInfoWrapper.kt
++++ b/youtubeapi/src/main/java/com/liskovsoft/youtubeapi/service/internal/FormatInfoWrapper.kt
+@@ -15,6 +15,10 @@ import com.liskovsoft.youtubeapi.videoinfo.V2.VideoInfoService
+ internal object FormatInfoWrapper {
+     private enum class ProviderType { INNERTUBE, LEGACY }
+     private var mCachedFormatInfo: MediaItemFormatInfo? = null
++    // SmartTube+: the next video's format info, loaded in advance (see preloadFormatInfo)
++    private var mPreloadedFormatInfo: MediaItemFormatInfo? = null
++    // SmartTube+: the client playback nonce the preloaded info was fetched with (used for its tracking/history)
++    private var mPreloadedCpn: String? = null
+     private val mInnertubeProvider: (AppClient, String, String?) -> MediaItemFormatInfo? =
+         { client, videoId, clickTrackingParams -> getFormatInfoInnertube(client, videoId, clickTrackingParams) }
+     private val mLegacyProvider: (AppClient, String, String?) -> MediaItemFormatInfo? =
+@@ -57,6 +61,13 @@ internal object FormatInfoWrapper {
+                     return cachedFormatInfo
+                 }
+ 
++                // SmartTube+: the next video was loaded in advance
++                val preloadedFormatInfo = takePreloadedFormatInfo(videoId)
++
++                if (preloadedFormatInfo != null) {
++                    return preloadedFormatInfo
++                }
++
+                 checkSigned()
+ 
+                 val formatInfo = firstPlayable(videoId, clickTrackingParams)
+@@ -72,6 +83,72 @@ internal object FormatInfoWrapper {
+         }
+     }
+ 
++    /**
++     * SmartTube+: loads the format info of the next video while the current one still plays.<br/>
++     * The current video's state (cache, playback nonce, playability) is kept untouched.
++     * Returns true when the info is ready.
++     */
++    @JvmStatic
++    fun preloadFormatInfo(videoId: String?): Boolean {
++        if (videoId == null)
++            return false
++
++        try {
++            synchronized(lock) {
++                if (getCachedFormatInfo(videoId) != null) {
++                    return true
++                }
++
++                if (mPreloadedFormatInfo?.takeIf { it.getVideoId() == videoId && it.isCacheActual() } != null) {
++                    return true
++                }
++
++                val currentCpn = AppService.instance().peekClientPlaybackNonce()
++                val currentIsUnplayable = mIsUnplayable
++
++                try {
++                    checkSigned()
++
++                    val formatInfo = firstPlayable(videoId, null)
++
++                    if (formatInfo == null || formatInfo.isUnplayable()) {
++                        mPreloadedFormatInfo = null
++                        mPreloadedCpn = null
++                        return false
++                    }
++
++                    formatInfo.setClickTrackingParams(null)
++                    mPreloadedFormatInfo = formatInfo
++                    mPreloadedCpn = AppService.instance().peekClientPlaybackNonce()
++                    return true
++                } finally {
++                    // Keep the current video's tracking (history) and error handling as before
++                    AppService.instance().setClientPlaybackNonce(currentCpn)
++                    mIsUnplayable = currentIsUnplayable
++                }
++            }
++        } catch (e: Exception) {
++            mPreloadedFormatInfo = null
++            mPreloadedCpn = null
++            return false
++        }
++    }
++
++    /**
++     * SmartTube+: moves the preloaded info to the regular cache when the next video starts
++     */
++    private fun takePreloadedFormatInfo(videoId: String): MediaItemFormatInfo? {
++        val formatInfo = mPreloadedFormatInfo?.takeIf { it.getVideoId() == videoId && it.isCacheActual() } ?: return null
++
++        mPreloadedFormatInfo = null
++        mCachedFormatInfo = formatInfo
++        mIsUnplayable = false
++        AppService.instance().setClientPlaybackNonce(mPreloadedCpn)
++        mPreloadedCpn = null
++
++        return formatInfo
++    }
++
+     @JvmStatic
+     fun switchNextClient(force: Boolean) {
+         // Try to reset pot cache for the last video
+@@ -92,6 +169,8 @@ internal object FormatInfoWrapper {
+     @JvmStatic
+     fun invalidateCache() {
+         mCachedFormatInfo = null
++        mPreloadedFormatInfo = null
++        mPreloadedCpn = null
+     }
+ 
+     @JvmStatic

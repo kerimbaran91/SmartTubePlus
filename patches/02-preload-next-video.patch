@@ -1,0 +1,173 @@
+diff --git a/common/src/main/java/com/liskovsoft/smartyoutubetv2/common/app/models/playback/controllers/ErrorFixerController.java b/common/src/main/java/com/liskovsoft/smartyoutubetv2/common/app/models/playback/controllers/ErrorFixerController.java
+index 4fccd3e..cf19e80 100644
+--- a/common/src/main/java/com/liskovsoft/smartyoutubetv2/common/app/models/playback/controllers/ErrorFixerController.java
++++ b/common/src/main/java/com/liskovsoft/smartyoutubetv2/common/app/models/playback/controllers/ErrorFixerController.java
+@@ -29,6 +29,9 @@ public class ErrorFixerController extends BasePlayerController implements OnLong
+     private static final long VIDEO_END_THRESHOLD_MS = 3_000;
+     private static final int MAX_SABR_ERROR_FIX_ATTEMPTS = 1;
+     private final BufferingDetector mBufferingDetector = new BufferingDetector(this);
++    // SmartTube+: a video that hangs in its last seconds goes on to the next one after 2 s (before: 20 s)
++    private static final long NEAR_END_BUFFERING_MS = 2_000;
++    private final Runnable mNearEndBufferingCheck = this::checkNearEndBuffering;
+     private VideoLoaderController mVideoLoaderController;
+     private String mSabrErrorFixVideoId;
+     private int mSabrErrorFixAttempts;
+@@ -117,10 +120,29 @@ public class ErrorFixerController extends BasePlayerController implements OnLong
+     @Override
+     public void onBuffering() {
+         mBufferingDetector.onStartBuffering();
++
++        Utils.removeCallbacks(mNearEndBufferingCheck);
++        if (isVideoNearEnd()) {
++            Utils.postDelayed(mNearEndBufferingCheck, NEAR_END_BUFFERING_MS);
++        }
++    }
++
++    /**
++     * SmartTube+: the server didn't send the last part of the video. Don't wait for the 20 s buffering timeout.
++     */
++    private void checkNearEndBuffering() {
++        if (getPlayer() == null || !getPlayer().getPlayWhenReady() || !mBufferingDetector.isBuffering() || !isVideoNearEnd()) {
++            return;
++        }
++
++        Log.d(TAG, "The video hangs near the end. Going on to the next one...");
++        mBufferingDetector.reset();
++        getMainController().onPlayEnd();
+     }
+ 
+     @Override
+     public void onSeekEnd() {
++        Utils.removeCallbacks(mNearEndBufferingCheck);
+         mBufferingDetector.reset();
+         // Needed to detect additional buffering (e.g. hanged clients).
+         // Don't worry this event will be canceled by subsequent onPlay() or onPause() if everything is ok.
+@@ -129,27 +151,32 @@ public class ErrorFixerController extends BasePlayerController implements OnLong
+ 
+     @Override
+     public void onPlay() {
++        Utils.removeCallbacks(mNearEndBufferingCheck);
+         mBufferingDetector.onStopBuffering();
+         mSabrErrorFixAttempts = 0;
+     }
+ 
+     @Override
+     public void onPause() {
++        Utils.removeCallbacks(mNearEndBufferingCheck);
+         mBufferingDetector.onStopBuffering();
+     }
+ 
+     @Override
+     public void onNewVideo(Video item) {
++        Utils.removeCallbacks(mNearEndBufferingCheck);
+         mBufferingDetector.start();
+     }
+ 
+     @Override
+     public void onFinish() {
++        Utils.removeCallbacks(mNearEndBufferingCheck);
+         mBufferingDetector.reset();
+     }
+ 
+     @Override
+     public void onEngineReleased() {
++        Utils.removeCallbacks(mNearEndBufferingCheck);
+         mBufferingDetector.reset();
+     }
+ 
+diff --git a/common/src/main/java/com/liskovsoft/smartyoutubetv2/common/app/models/playback/controllers/VideoLoaderController.java b/common/src/main/java/com/liskovsoft/smartyoutubetv2/common/app/models/playback/controllers/VideoLoaderController.java
+index 40fabd1..bff2531 100644
+--- a/common/src/main/java/com/liskovsoft/smartyoutubetv2/common/app/models/playback/controllers/VideoLoaderController.java
++++ b/common/src/main/java/com/liskovsoft/smartyoutubetv2/common/app/models/playback/controllers/VideoLoaderController.java
+@@ -36,6 +36,12 @@ public class VideoLoaderController extends BasePlayerController {
+     private SuggestionsController mSuggestionsController;
+     private ErrorFixerController mErrorFixerController;
+     private Disposable mFormatInfoAction;
++    // SmartTube+: the next video's data is loaded 30 s before the end, so it starts without the usual loading time
++    private static final long PRELOAD_BEFORE_END_MS = 30_000;
++    private static final long PRELOAD_CHECK_INTERVAL_MS = 3_000;
++    private Disposable mPreloadAction;
++    private String mPreloadedVideoId;
++    private final Runnable mPreloadCheck = this::checkPreloadNext;
+     private final Runnable mReloadVideo = () -> {
+         getMainController().onNewVideo(getVideo());
+     };
+@@ -111,6 +117,7 @@ public class VideoLoaderController extends BasePlayerController {
+     @Override
+     public void onEngineReleased() {
+         disposeActions();
++        Utils.removeCallbacks(mPreloadCheck);
+     }
+ 
+     @Override
+@@ -120,6 +127,11 @@ public class VideoLoaderController extends BasePlayerController {
+         }
+         
+         getPlayer().setButtonState(R.id.action_repeat, video.finishOnEnded ? PlayerConstants.PLAYBACK_MODE_CLOSE : getPlayerData().getPlaybackMode());
++
++        // SmartTube+: start watching for the moment to preload the next video
++        mPreloadedVideoId = null;
++        Utils.removeCallbacks(mPreloadCheck);
++        Utils.postDelayed(mPreloadCheck, PRELOAD_CHECK_INTERVAL_MS);
+         // Can't set title at this point
+         //checkSleepTimer();
+     }
+@@ -627,6 +639,58 @@ public class VideoLoaderController extends BasePlayerController {
+         }
+     }
+ 
++    /**
++     * SmartTube+: about 30 s before the end, loads the format info of the video that plays next.
++     * When the current video ends, the next one is taken from the cache (no /player request, no PoToken wait).
++     * If anything goes wrong, the next video simply loads as before.
++     */
++    private void checkPreloadNext() {
++        if (getPlayer() == null || getVideo() == null) {
++            return; // the player is gone: stop checking
++        }
++
++        Utils.postDelayed(mPreloadCheck, PRELOAD_CHECK_INTERVAL_MS);
++
++        if (isEmbedPlayer() || getVideo().isLive || getVideo().finishOnEnded) {
++            return;
++        }
++
++        int playbackMode = getPlaybackMode();
++        if (playbackMode == PlayerConstants.PLAYBACK_MODE_ONE || playbackMode == PlayerConstants.PLAYBACK_MODE_PAUSE
++                || playbackMode == PlayerConstants.PLAYBACK_MODE_CLOSE) {
++            return; // no next video will be played
++        }
++
++        long durationMs = getPlayer().getDurationMs();
++        long positionMs = getPlayer().getPositionMs();
++        if (durationMs <= 0 || positionMs <= 0) {
++            return;
++        }
++
++        long remainingMs = durationMs - positionMs;
++        if (remainingMs > PRELOAD_BEFORE_END_MS || remainingMs < 1_000) {
++            return;
++        }
++
++        if (RxHelper.isAnyActionRunning(mPreloadAction)) {
++            return;
++        }
++
++        Video next = mSuggestionsController.getNext();
++        if (next == null || next.videoId == null || next.videoId.equals(getVideo().videoId) || next.videoId.equals(mPreloadedVideoId)) {
++            return;
++        }
++
++        String nextVideoId = next.videoId;
++        mPreloadedVideoId = nextVideoId;
++        Log.d(TAG, "Preloading the next video %s...", nextVideoId);
++        mPreloadAction = YouTubeServiceManager.instance().getMediaItemService().preloadFormatInfoObserve(nextVideoId)
++                .subscribe(
++                        result -> Log.d(TAG, "Next video %s preloaded: %s", nextVideoId, result),
++                        error -> Log.e(TAG, "Preloading the next video failed: %s", error.getMessage())
++                );
++    }
++
+     private void preloadNextVideoIfNeeded() {
+         if (isEmbedPlayer() || getPlayer() == null || getVideo() == null || getVideo().isLive) {
+             return;

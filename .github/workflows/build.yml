@@ -140,6 +140,9 @@ jobs:
           INPUT_TXT: ${{ github.event.inputs.changelog }}
         run: |
           TXT="$INPUT_TXT"
+          if [ -z "$TXT" ] && [ -s notes/next.txt ]; then
+            TXT="$(tr '\n' ' ' < notes/next.txt | sed 's/ *$//')"
+          fi
           if [ -z "$TXT" ]; then
             if [ "${{ steps.ver.outputs.n }}" = "0" ]; then
               TXT="Erste Version von SmartTube+ (Basis: SmartTube ${{ steps.ver.outputs.up_vname }}). Nach dem Videoende startet sofort das nächste Video."
@@ -175,6 +178,7 @@ jobs:
           echo $(( ${{ steps.ver.outputs.n }} + 1 )) > state/next_build
           git config user.name "SmartTube+ Bot"
           git config user.email "actions@users.noreply.github.com"
+          git rm -q --ignore-unmatch notes/next.txt
           git add update/smarttubeplus.json state/
           git commit -m "SmartTube+ ${{ steps.ver.outputs.vname }} veröffentlicht"
           for i in 1 2 3; do

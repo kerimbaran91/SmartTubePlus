@@ -1,0 +1,1 @@
+Schneller zum nächsten Video: Es wird 30 Sekunden vor dem Ende schon vorgeladen. Hängt ein Video am Ende, geht es nach 2 Sekunden weiter (vorher 20).
