@@ -81,6 +81,16 @@ replace common/src/main/java/com/liskovsoft/smartyoutubetv2/common/utils/Utils.j
 replace smarttubetv/src/stbeta/res/values/strings.xml 'name="app_name"><!\[CDATA\[[^\]]*\]\]>' 'name="app_name"><![CDATA[SmartTube+]]>'
 replace smarttubetv/src/stbeta/res/values/strings.xml 'name="browse_title"><!\[CDATA\[[^\]]*\]\]>' 'name="browse_title"><![CDATA[SmartTube+]]>'
 
+# Logo: echtes SmartTube-Logo mit "+" (ersetzt die Beta-Bilder)
+LOGO="$HERE/assets/logo"
+RES=smarttubetv/src/stbeta/res
+for n in app_icon app_banner app_logo app_logo_semi_grey app_logo_semi_red; do
+  [ -f "$LOGO/$n.png" ] || fail "Logo fehlt: $n.png"
+  cp "$LOGO/$n.png" "$RES/mipmap-nodpi/$n.png"
+done
+mkdir -p "$RES/mipmap-nodpi-v30"
+cp "$LOGO/app_icon_v30.png" "$RES/mipmap-nodpi-v30/app_icon.png"
+
 # 4) Update-Funktion: eigenes Repo
 cat > common/src/stbeta/res/values/update_urls.xml <<EOF
 <?xml version="1.0" encoding="utf-8"?>

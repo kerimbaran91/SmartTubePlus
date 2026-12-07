@@ -1,0 +1,115 @@
+diff --git a/smarttubetv/src/main/java/com/liskovsoft/smartyoutubetv2/tv/presenter/VideoCardPresenter.java b/smarttubetv/src/main/java/com/liskovsoft/smartyoutubetv2/tv/presenter/VideoCardPresenter.java
+index 686ad7b..222cdeb 100644
+--- a/smarttubetv/src/main/java/com/liskovsoft/smartyoutubetv2/tv/presenter/VideoCardPresenter.java
++++ b/smarttubetv/src/main/java/com/liskovsoft/smartyoutubetv2/tv/presenter/VideoCardPresenter.java
+@@ -3,6 +3,11 @@ package com.liskovsoft.smartyoutubetv2.tv.presenter;
+ import android.app.Activity;
+ import android.content.Context;
+ import android.graphics.Bitmap;
++import android.graphics.Color;
++import android.graphics.Outline;
++import android.graphics.drawable.GradientDrawable;
++import android.util.TypedValue;
++import android.view.ViewOutlineProvider;
+ import android.graphics.drawable.Drawable;
+ import android.os.Build.VERSION;
+ import android.util.Pair;
+@@ -39,6 +44,12 @@ public class VideoCardPresenter extends LongClickPresenter {
+     private int mDefaultTextColor = -1;
+     private int mSelectedBackgroundColor = -1;
+     private int mSelectedTextColor = -1;
++    // SmartTube+: YouTube look (no card background, white title, grey info line, white frame around the focused thumbnail)
++    private static final float YT_TITLE_TEXT_SCALE = 1.2f;
++    private static final float YT_CONTENT_TEXT_SCALE = 1.1f;
++    private static final int YT_CORNER_RADIUS_DP = 10;
++    private static final int YT_FRAME_WIDTH_DP = 3;
++    private static final int YT_CONTENT_TEXT_COLOR = 0xFFAAAAAA;
+     private int mCardPreviewType;
+     private int mThumbQuality;
+     private int mWidth;
+@@ -48,14 +59,11 @@ public class VideoCardPresenter extends LongClickPresenter {
+     public ViewHolder onCreateViewHolder(ViewGroup parent) {
+         Context context = parent.getContext();
+ 
+-        mDefaultBackgroundColor =
+-            ContextCompat.getColor(context, Helpers.getThemeAttr(context, R.attr.cardDefaultBackground));
+-        mDefaultTextColor =
+-                ContextCompat.getColor(context, R.color.card_default_text);
+-        mSelectedBackgroundColor =
+-                ContextCompat.getColor(context, Helpers.getThemeAttr(context, R.attr.cardSelectedBackground));
+-        mSelectedTextColor =
+-                ContextCompat.getColor(context, R.color.card_selected_text_grey);
++        // SmartTube+: YouTube look
++        mDefaultBackgroundColor = Color.TRANSPARENT;
++        mDefaultTextColor = Color.WHITE;
++        mSelectedBackgroundColor = Color.TRANSPARENT;
++        mSelectedTextColor = Color.WHITE;
+ 
+         mCardPreviewType = getCardPreviewType(context);
+         mThumbQuality = getThumbQuality(context);
+@@ -88,10 +96,50 @@ public class VideoCardPresenter extends LongClickPresenter {
+         //if (VERSION.SDK_INT >= 23 && MainUIData.instance(context).isUiTweakEnabled(MainUIData.UI_TWEAK_ROUNDED_CORNERS)) {
+         //    cardView.setForeground(ContextCompat.getDrawable(context, R.drawable.lb_card_outline));
+         //}
++        applyYouTubeLook(cardView);
+         updateCardBackgroundColor(cardView, false);
+         return new ViewHolder(cardView);
+     }
+ 
++    /**
++     * SmartTube+: rounded thumbnails and bigger texts like in the YouTube app
++     */
++    private void applyYouTubeLook(ComplexImageCardView cardView) {
++        float density = cardView.getResources().getDisplayMetrics().density;
++
++        View imageWrapper = cardView.findViewById(R.id.main_image_wrapper);
++        if (imageWrapper != null && VERSION.SDK_INT >= 21) {
++            final float radius = YT_CORNER_RADIUS_DP * density;
++            imageWrapper.setOutlineProvider(new ViewOutlineProvider() {
++                @Override
++                public void getOutline(View view, Outline outline) {
++                    outline.setRoundRect(0, 0, view.getWidth(), view.getHeight(), radius);
++                }
++            });
++            imageWrapper.setClipToOutline(true);
++        }
++
++        TextView titleText = cardView.findViewById(R.id.title_text);
++        if (titleText != null) {
++            titleText.setTextSize(TypedValue.COMPLEX_UNIT_PX, titleText.getTextSize() * YT_TITLE_TEXT_SCALE);
++        }
++
++        TextView contentText = cardView.findViewById(R.id.content_text);
++        if (contentText != null) {
++            contentText.setTextSize(TypedValue.COMPLEX_UNIT_PX, contentText.getTextSize() * YT_CONTENT_TEXT_SCALE);
++        }
++    }
++
++    private static GradientDrawable createFocusFrame(Context context) {
++        float density = context.getResources().getDisplayMetrics().density;
++        GradientDrawable frame = new GradientDrawable();
++        frame.setShape(GradientDrawable.RECTANGLE);
++        frame.setCornerRadius(YT_CORNER_RADIUS_DP * density);
++        frame.setColor(Color.TRANSPARENT);
++        frame.setStroke(Math.round(YT_FRAME_WIDTH_DP * density), Color.WHITE);
++        return frame;
++    }
++
+     private void updateCardBackgroundColor(ComplexImageCardView view, boolean selected) {
+         int backgroundColor = selected ? mSelectedBackgroundColor : mDefaultBackgroundColor;
+         int textColor = selected ? mSelectedTextColor : mDefaultTextColor;
+@@ -112,7 +160,13 @@ public class VideoCardPresenter extends LongClickPresenter {
+         }
+         TextView contentText = view.findViewById(R.id.content_text);
+         if (contentText != null) {
+-            contentText.setTextColor(textColor);
++            contentText.setTextColor(YT_CONTENT_TEXT_COLOR);
++        }
++
++        // SmartTube+: white frame around the focused thumbnail
++        View imageWrapper = view.findViewById(R.id.main_image_wrapper);
++        if (imageWrapper != null && VERSION.SDK_INT >= 23) {
++            imageWrapper.setForeground(selected ? createFocusFrame(view.getContext()) : null);
+         }
+     }
+ 
