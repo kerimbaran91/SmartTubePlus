@@ -1,1 +1,0 @@
-Die Startseite lädt beim Öffnen neu (nach mehr als 10 Minuten Pause), damit wie bei YouTube immer neue Videos da sind.

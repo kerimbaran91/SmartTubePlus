@@ -1,13 +1,19 @@
 {
   "package": {
     "downloadUrlList": [
-      "https://github.com/kerimbaran91/SmartTubePlus/releases/download/v1.3/SmartTubePlus_v1.3_armeabi-v7a.apk"
+      "https://github.com/kerimbaran91/SmartTubePlus/releases/download/v1.4/SmartTubePlus_v1.4_armeabi-v7a.apk"
     ],
     "downloadUrlList_arm64-v8a": [
-      "https://github.com/kerimbaran91/SmartTubePlus/releases/download/v1.3/SmartTubePlus_v1.3_arm64-v8a.apk"
+      "https://github.com/kerimbaran91/SmartTubePlus/releases/download/v1.4/SmartTubePlus_v1.4_arm64-v8a.apk"
     ],
     "downloadUrlList_x86": [
-      "https://github.com/kerimbaran91/SmartTubePlus/releases/download/v1.3/SmartTubePlus_v1.3_x86.apk"
+      "https://github.com/kerimbaran91/SmartTubePlus/releases/download/v1.4/SmartTubePlus_v1.4_x86.apk"
+    ]
+  },
+  "1.4": {
+    "versionCode": 300004,
+    "changelog": [
+      "Die Startseite lädt beim Öffnen neu (nach mehr als 10 Minuten Pause), damit wie bei YouTube immer neue Videos da sind."
     ]
   },
   "1.3": {
