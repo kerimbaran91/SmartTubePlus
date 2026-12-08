@@ -1,0 +1,50 @@
+diff --git a/common/src/main/java/com/liskovsoft/smartyoutubetv2/common/app/presenters/BrowsePresenter.java b/common/src/main/java/com/liskovsoft/smartyoutubetv2/common/app/presenters/BrowsePresenter.java
+index 8d81a5a..94d22bf 100644
+--- a/common/src/main/java/com/liskovsoft/smartyoutubetv2/common/app/presenters/BrowsePresenter.java
++++ b/common/src/main/java/com/liskovsoft/smartyoutubetv2/common/app/presenters/BrowsePresenter.java
+@@ -75,6 +75,16 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
+     private BrowseSection mCurrentSection;
+     private Video mCurrentVideo;
+     private long mLastUpdateTimeMs = -1;
++    // SmartTube+: like YouTube, the home screen is loaded again when the app is opened again
++    private static final long REFRESH_AFTER_BACKGROUND_MS = 10 * 60 * 1_000;
++    private long mPausedTimeMs = -1;
++    private long mBackgroundSinceMs = -1;
++    private final Runnable mCheckBackground = () -> {
++        // Paused because the app went to the background (Home button, TV off), not because the player was opened
++        if (mPausedTimeMs > 0 && !Helpers.isAppInForeground()) {
++            mBackgroundSinceMs = mPausedTimeMs;
++        }
++    };
+     private int mBootSectionIndex;
+     private int mBootstrapSectionId = -1;
+ 
+@@ -133,12 +143,28 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
+         super.onViewPaused();
+ 
+         saveSelectedItems();
++
++        // SmartTube+
++        mPausedTimeMs = System.currentTimeMillis();
++        Utils.removeCallbacks(mCheckBackground);
++        Utils.postDelayed(mCheckBackground, 2_000);
+     }
+ 
+     @Override
+     public void onViewResumed() {
+         super.onViewResumed();
+ 
++        // SmartTube+: back from the background after more than 10 minutes -> fresh videos, like YouTube
++        Utils.removeCallbacks(mCheckBackground);
++        boolean wasInBackground = mBackgroundSinceMs > 0 && System.currentTimeMillis() - mBackgroundSinceMs >= REFRESH_AFTER_BACKGROUND_MS;
++        mBackgroundSinceMs = -1;
++        mPausedTimeMs = -1;
++
++        if (wasInBackground && getView() != null && mLastUpdateTimeMs != -1 && (isHomeSection() || isSubscriptionsSection())) {
++            Utils.testUrl("https://www.youtube.com", () -> refresh(false));
++            return;
++        }
++
+         refreshIfNeeded();
+     }
+ 
