@@ -1,13 +1,19 @@
 {
   "package": {
     "downloadUrlList": [
-      "https://github.com/kerimbaran91/SmartTubePlus/releases/download/v1.5/SmartTubePlus_v1.5_armeabi-v7a.apk"
+      "https://github.com/kerimbaran91/SmartTubePlus/releases/download/v1.6/SmartTubePlus_v1.6_armeabi-v7a.apk"
     ],
     "downloadUrlList_arm64-v8a": [
-      "https://github.com/kerimbaran91/SmartTubePlus/releases/download/v1.5/SmartTubePlus_v1.5_arm64-v8a.apk"
+      "https://github.com/kerimbaran91/SmartTubePlus/releases/download/v1.6/SmartTubePlus_v1.6_arm64-v8a.apk"
     ],
     "downloadUrlList_x86": [
-      "https://github.com/kerimbaran91/SmartTubePlus/releases/download/v1.5/SmartTubePlus_v1.5_x86.apk"
+      "https://github.com/kerimbaran91/SmartTubePlus/releases/download/v1.6/SmartTubePlus_v1.6_x86.apk"
+    ]
+  },
+  "1.6": {
+    "versionCode": 300006,
+    "changelog": [
+      "Updates installieren sich jetzt von selbst, wenn SmartTube+ gerade nicht benutzt wird. Der Karten-Look ist wieder wie im Original SmartTube (seltener Probleme bei Updates)."
     ]
   },
   "1.5": {
