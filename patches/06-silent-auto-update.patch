@@ -1,0 +1,365 @@
+diff --git a/common/src/main/java/com/liskovsoft/smartyoutubetv2/common/app/presenters/BrowsePresenter.java b/common/src/main/java/com/liskovsoft/smartyoutubetv2/common/app/presenters/BrowsePresenter.java
+index 94d22bf..c961942 100644
+--- a/common/src/main/java/com/liskovsoft/smartyoutubetv2/common/app/presenters/BrowsePresenter.java
++++ b/common/src/main/java/com/liskovsoft/smartyoutubetv2/common/app/presenters/BrowsePresenter.java
+@@ -40,6 +40,7 @@ import com.liskovsoft.smartyoutubetv2.common.misc.AppDataSourceManager;
+ import com.liskovsoft.smartyoutubetv2.common.misc.BrowseProcessorManager;
+ import com.liskovsoft.smartyoutubetv2.common.misc.MediaServiceManager;
+ import com.liskovsoft.smartyoutubetv2.common.misc.MediaServiceManager.AccountChangeListener;
++import com.liskovsoft.smartyoutubetv2.common.misc.SilentUpdater;
+ import com.liskovsoft.smartyoutubetv2.common.prefs.AccountsData;
+ import com.liskovsoft.smartyoutubetv2.common.prefs.BlockedChannelData;
+ import com.liskovsoft.smartyoutubetv2.common.prefs.MainUIData;
+@@ -83,6 +84,12 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
+         // Paused because the app went to the background (Home button, TV off), not because the player was opened
+         if (mPausedTimeMs > 0 && !Helpers.isAppInForeground()) {
+             mBackgroundSinceMs = mPausedTimeMs;
++
++            // SmartTube+: the app isn't used now - a good moment for a silent update
++            SilentUpdater silentUpdater = SilentUpdater.instance(getContext());
++            if (silentUpdater != null) {
++                silentUpdater.onAppBackground();
++            }
+         }
+     };
+     private int mBootSectionIndex;
+diff --git a/common/src/main/java/com/liskovsoft/smartyoutubetv2/common/app/presenters/SplashPresenter.java b/common/src/main/java/com/liskovsoft/smartyoutubetv2/common/app/presenters/SplashPresenter.java
+index 001043a..b88a891 100644
+--- a/common/src/main/java/com/liskovsoft/smartyoutubetv2/common/app/presenters/SplashPresenter.java
++++ b/common/src/main/java/com/liskovsoft/smartyoutubetv2/common/app/presenters/SplashPresenter.java
+@@ -24,6 +24,7 @@ import com.liskovsoft.smartyoutubetv2.common.app.views.ViewManager;
+ import com.liskovsoft.smartyoutubetv2.common.misc.GDriveBackupWorker;
+ import com.liskovsoft.smartyoutubetv2.common.misc.LocalDriveBackupWorker;
+ import com.liskovsoft.smartyoutubetv2.common.misc.MediaServiceManager;
++import com.liskovsoft.smartyoutubetv2.common.misc.SilentUpdater;
+ import com.liskovsoft.smartyoutubetv2.common.misc.StreamReminderService;
+ import com.liskovsoft.smartyoutubetv2.common.prefs.AccountsData;
+ import com.liskovsoft.smartyoutubetv2.common.prefs.GeneralData;
+@@ -138,6 +139,13 @@ public class SplashPresenter extends BasePresenter<SplashView> {
+     }
+ 
+     private void checkForUpdates() {
++        // SmartTube+: updates are installed silently when the app isn't used
++        SilentUpdater silentUpdater = SilentUpdater.instance(getContext());
++        if (silentUpdater != null && silentUpdater.isActive()) {
++            silentUpdater.onAppStart();
++            return;
++        }
++
+         BootDialogPresenter updatePresenter = BootDialogPresenter.instance(getContext());
+         updatePresenter.start();
+     }
+diff --git a/common/src/main/java/com/liskovsoft/smartyoutubetv2/common/misc/SilentUpdater.java b/common/src/main/java/com/liskovsoft/smartyoutubetv2/common/misc/SilentUpdater.java
+new file mode 100644
+index 0000000..1b43f28
+--- /dev/null
++++ b/common/src/main/java/com/liskovsoft/smartyoutubetv2/common/misc/SilentUpdater.java
+@@ -0,0 +1,308 @@
++package com.liskovsoft.smartyoutubetv2.common.misc;
++
++import android.annotation.SuppressLint;
++import android.app.PendingIntent;
++import android.content.BroadcastReceiver;
++import android.content.Context;
++import android.content.Intent;
++import android.content.IntentFilter;
++import android.content.SharedPreferences;
++import android.content.pm.PackageInfo;
++import android.content.pm.PackageInstaller;
++import android.content.pm.PackageManager;
++import android.os.Build;
++
++import androidx.core.content.ContextCompat;
++
++import com.liskovsoft.sharedutils.helpers.DeviceHelpers;
++import com.liskovsoft.sharedutils.helpers.Helpers;
++import com.liskovsoft.sharedutils.mylogger.Log;
++import com.liskovsoft.sharedutils.okhttp.OkHttpManager;
++import com.liskovsoft.smartyoutubetv2.common.R;
++import com.liskovsoft.smartyoutubetv2.common.app.presenters.PlaybackPresenter;
++
++import org.json.JSONArray;
++import org.json.JSONObject;
++
++import java.io.File;
++import java.io.FileOutputStream;
++import java.io.InputStream;
++import java.io.OutputStream;
++import java.util.Iterator;
++import java.util.concurrent.ExecutorService;
++import java.util.concurrent.Executors;
++
++import okhttp3.Response;
++
++/**
++ * SmartTube+: keeps the app up to date without any user action (Android 12+).<br/>
++ * The new version is downloaded in the background and installed only while the app is not used
++ * (in the background, nothing playing). If Android asks for a confirmation anyway, the regular update dialog is used again.
++ */
++public class SilentUpdater {
++    private static final String TAG = SilentUpdater.class.getSimpleName();
++    private static final String PREFS = "smarttubeplus_updater";
++    private static final String KEY_LAST_CHECK = "last_check";
++    private static final String KEY_READY_CODE = "ready_version_code";
++    private static final String KEY_SILENT_FAILED = "silent_failed";
++    private static final String ACTION_STATUS = "org.smarttube.plus.SILENT_UPDATE_STATUS";
++    private static final long CHECK_INTERVAL_MS = 3 * 60 * 60 * 1_000L;
++    @SuppressLint("StaticFieldLeak")
++    private static SilentUpdater sInstance;
++    private final Context mContext;
++    private final SharedPreferences mPrefs;
++    private final ExecutorService mExecutor = Executors.newSingleThreadExecutor();
++    private boolean mReceiverRegistered;
++    private volatile boolean mInstalling;
++
++    private SilentUpdater(Context context) {
++        mContext = context.getApplicationContext();
++        mPrefs = mContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
++    }
++
++    public static SilentUpdater instance(Context context) {
++        if (sInstance == null && context != null) {
++            sInstance = new SilentUpdater(context);
++        }
++        return sInstance;
++    }
++
++    /**
++     * Silent updates are possible: Android 12+, the user once allowed SmartTube+ to install apps,
++     * and Android didn't refuse a silent install before.
++     */
++    public boolean isActive() {
++        return Build.VERSION.SDK_INT >= 31
++                && mContext.getPackageManager().canRequestPackageInstalls()
++                && !mPrefs.getBoolean(KEY_SILENT_FAILED, false);
++    }
++
++    /** App start: look for a new version and download it (installed later, when the app isn't used) */
++    public void onAppStart() {
++        if (!isActive()) {
++            return;
++        }
++        mExecutor.execute(() -> checkAndDownload(false));
++    }
++
++    /** The app went to the background: install a ready update, or look for one first */
++    public void onAppBackground() {
++        if (!isActive()) {
++            return;
++        }
++        mExecutor.execute(() -> {
++            checkAndDownload(true);
++            installIfIdle();
++        });
++    }
++
++    private File getApkFile() {
++        File dir = new File(mContext.getFilesDir(), "plus_update");
++        //noinspection ResultOfMethodCallIgnored
++        dir.mkdirs();
++        return new File(dir, "update.apk");
++    }
++
++    private long getInstalledVersionCode() {
++        try {
++            PackageInfo info = mContext.getPackageManager().getPackageInfo(mContext.getPackageName(), 0);
++            return Build.VERSION.SDK_INT >= 28 ? info.getLongVersionCode() : info.versionCode;
++        } catch (Exception e) {
++            return Long.MAX_VALUE;
++        }
++    }
++
++    private void checkAndDownload(boolean force) {
++        long installed = getInstalledVersionCode();
++        File apk = getApkFile();
++        long readyCode = mPrefs.getLong(KEY_READY_CODE, -1);
++
++        if (readyCode > installed && apk.exists()) {
++            return; // already downloaded
++        }
++        if (readyCode != -1 && readyCode <= installed) {
++            // the update was installed: clean up
++            //noinspection ResultOfMethodCallIgnored
++            apk.delete();
++            mPrefs.edit().remove(KEY_READY_CODE).apply();
++        }
++
++        long now = System.currentTimeMillis();
++        if (!force && now - mPrefs.getLong(KEY_LAST_CHECK, 0) < CHECK_INTERVAL_MS) {
++            return;
++        }
++        if (force && now - mPrefs.getLong(KEY_LAST_CHECK, 0) < 10 * 60 * 1_000L) {
++            return; // checked a moment ago
++        }
++        mPrefs.edit().putLong(KEY_LAST_CHECK, now).apply();
++
++        try {
++            String[] urls = mContext.getResources().getStringArray(R.array.update_urls);
++            if (urls.length == 0) {
++                return;
++            }
++
++            JSONObject manifest;
++            try (Response response = OkHttpManager.instance().doGetRequest(urls[0])) {
++                if (response == null || !response.isSuccessful() || response.body() == null) {
++                    return;
++                }
++                manifest = new JSONObject(response.body().string());
++            }
++
++            long latestCode = -1;
++            Iterator<String> keys = manifest.keys();
++            while (keys.hasNext()) {
++                String key = keys.next();
++                if ("package".equals(key)) {
++                    continue;
++                }
++                JSONObject version = manifest.optJSONObject(key);
++                if (version != null) {
++                    latestCode = Math.max(latestCode, version.optLong("versionCode", -1));
++                }
++            }
++
++            if (latestCode <= installed) {
++                Log.d(TAG, "No update. Installed %s, latest %s", installed, latestCode);
++                return;
++            }
++
++            JSONObject pkg = manifest.getJSONObject("package");
++            JSONArray list = pkg.optJSONArray("downloadUrlList_" + DeviceHelpers.getPrimaryAbi());
++            if (list == null || list.length() == 0) {
++                list = pkg.optJSONArray("downloadUrlList");
++            }
++            if (list == null || list.length() == 0) {
++                return;
++            }
++
++            File tmp = new File(apk.getParentFile(), "update.tmp");
++            try (Response response = OkHttpManager.instance().doGetRequest(list.getString(0))) {
++                if (response == null || !response.isSuccessful() || response.body() == null) {
++                    return;
++                }
++                try (InputStream in = response.body().byteStream(); OutputStream out = new FileOutputStream(tmp)) {
++                    byte[] buffer = new byte[64 * 1024];
++                    int read;
++                    while ((read = in.read(buffer)) != -1) {
++                        out.write(buffer, 0, read);
++                    }
++                }
++            }
++
++            // Make sure it's really the expected SmartTube+ version
++            PackageInfo archive = mContext.getPackageManager().getPackageArchiveInfo(tmp.getAbsolutePath(), 0);
++            long archiveCode = archive == null ? -1 : (Build.VERSION.SDK_INT >= 28 ? archive.getLongVersionCode() : archive.versionCode);
++            if (archive == null || !mContext.getPackageName().equals(archive.packageName) || archiveCode <= installed) {
++                Log.e(TAG, "Downloaded file isn't a newer SmartTube+");
++                //noinspection ResultOfMethodCallIgnored
++                tmp.delete();
++                return;
++            }
++
++            //noinspection ResultOfMethodCallIgnored
++            apk.delete();
++            if (tmp.renameTo(apk)) {
++                mPrefs.edit().putLong(KEY_READY_CODE, archiveCode).apply();
++                Log.d(TAG, "Update %s downloaded", archiveCode);
++            }
++        } catch (Exception e) {
++            Log.e(TAG, "Update check failed: %s", e.getMessage());
++        }
++    }
++
++    private boolean isAppIdle() {
++        if (Helpers.isAppInForeground()) {
++            return false;
++        }
++        PlaybackPresenter playback = PlaybackPresenter.instance(mContext);
++        return playback == null || !(playback.isPlaying() || playback.isRunningInBackground() || playback.isInPipMode());
++    }
++
++    private void installIfIdle() {
++        File apk = getApkFile();
++        long readyCode = mPrefs.getLong(KEY_READY_CODE, -1);
++        if (mInstalling || readyCode <= getInstalledVersionCode() || !apk.exists() || Build.VERSION.SDK_INT < 31) {
++            return;
++        }
++
++        // Called on a background thread: check on the main thread whether the app is still unused
++        final boolean[] idle = {false};
++        final Object lock = new Object();
++        android.os.Handler main = new android.os.Handler(android.os.Looper.getMainLooper());
++        synchronized (lock) {
++            main.post(() -> {
++                synchronized (lock) {
++                    idle[0] = isAppIdle();
++                    lock.notifyAll();
++                }
++            });
++            try {
++                lock.wait(3_000);
++            } catch (InterruptedException e) {
++                return;
++            }
++        }
++        if (!idle[0]) {
++            Log.d(TAG, "App is used: install later");
++            return;
++        }
++
++        mInstalling = true;
++        try {
++            registerReceiver();
++            PackageInstaller installer = mContext.getPackageManager().getPackageInstaller();
++            PackageInstaller.SessionParams params = new PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL);
++            params.setAppPackageName(mContext.getPackageName());
++            params.setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED);
++            int sessionId = installer.createSession(params);
++            try (PackageInstaller.Session session = installer.openSession(sessionId)) {
++                try (InputStream in = new java.io.FileInputStream(apk); OutputStream out = session.openWrite("smarttubeplus", 0, apk.length())) {
++                    byte[] buffer = new byte[64 * 1024];
++                    int read;
++                    while ((read = in.read(buffer)) != -1) {
++                        out.write(buffer, 0, read);
++                    }
++                    session.fsync(out);
++                }
++                Intent intent = new Intent(ACTION_STATUS).setPackage(mContext.getPackageName());
++                PendingIntent pending = PendingIntent.getBroadcast(mContext, sessionId, intent,
++                        PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_MUTABLE);
++                Log.d(TAG, "Installing update %s silently...", readyCode);
++                session.commit(pending.getIntentSender());
++            }
++        } catch (Exception e) {
++            mInstalling = false;
++            Log.e(TAG, "Silent install failed: %s", e.getMessage());
++        }
++    }
++
++    private void registerReceiver() {
++        if (mReceiverRegistered) {
++            return;
++        }
++        mReceiverRegistered = true;
++        ContextCompat.registerReceiver(mContext, new BroadcastReceiver() {
++            @Override
++            public void onReceive(Context context, Intent intent) {
++                mInstalling = false;
++                int status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE);
++                if (status == PackageInstaller.STATUS_PENDING_USER_ACTION) {
++                    // Android wants a confirmation: don't show it now, use the regular update dialog from now on
++                    Log.e(TAG, "Silent update needs a confirmation: back to the regular update dialog");
++                    mPrefs.edit().putBoolean(KEY_SILENT_FAILED, true).apply();
++                } else if (status != PackageInstaller.STATUS_SUCCESS) {
++                    Log.e(TAG, "Silent update failed: %s %s", status, intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE));
++                    if (status == PackageInstaller.STATUS_FAILURE_INVALID || status == PackageInstaller.STATUS_FAILURE_CONFLICT
++                            || status == PackageInstaller.STATUS_FAILURE_INCOMPATIBLE) {
++                        // a broken or foreign file: download again next time
++                        //noinspection ResultOfMethodCallIgnored
++                        getApkFile().delete();
++                        mPrefs.edit().remove(KEY_READY_CODE).apply();
++                    }
++                }
++            }
++        }, new IntentFilter(ACTION_STATUS), ContextCompat.RECEIVER_NOT_EXPORTED);
++    }
++}

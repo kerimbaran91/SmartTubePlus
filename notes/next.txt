@@ -1,0 +1,1 @@
+Updates installieren sich jetzt von selbst, wenn SmartTube+ gerade nicht benutzt wird. Der Karten-Look ist wieder wie im Original SmartTube (seltener Probleme bei Updates).
