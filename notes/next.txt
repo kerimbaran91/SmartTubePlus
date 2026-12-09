@@ -1,1 +1,0 @@
-Updates installieren sich jetzt wirklich von selbst – auch wenn der Fernseher während eines Videos ausgeschaltet wird.

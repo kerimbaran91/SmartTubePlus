@@ -1,13 +1,19 @@
 {
   "package": {
     "downloadUrlList": [
-      "https://github.com/kerimbaran91/SmartTubePlus/releases/download/v1.7/SmartTubePlus_v1.7_armeabi-v7a.apk"
+      "https://github.com/kerimbaran91/SmartTubePlus/releases/download/v1.8/SmartTubePlus_v1.8_armeabi-v7a.apk"
     ],
     "downloadUrlList_arm64-v8a": [
-      "https://github.com/kerimbaran91/SmartTubePlus/releases/download/v1.7/SmartTubePlus_v1.7_arm64-v8a.apk"
+      "https://github.com/kerimbaran91/SmartTubePlus/releases/download/v1.8/SmartTubePlus_v1.8_arm64-v8a.apk"
     ],
     "downloadUrlList_x86": [
-      "https://github.com/kerimbaran91/SmartTubePlus/releases/download/v1.7/SmartTubePlus_v1.7_x86.apk"
+      "https://github.com/kerimbaran91/SmartTubePlus/releases/download/v1.8/SmartTubePlus_v1.8_x86.apk"
+    ]
+  },
+  "1.8": {
+    "versionCode": 300008,
+    "changelog": [
+      "Updates installieren sich jetzt wirklich von selbst – auch wenn der Fernseher während eines Videos ausgeschaltet wird."
     ]
   },
   "1.7": {
