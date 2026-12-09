@@ -1,28 +1,16 @@
-diff --git a/common/src/main/java/com/liskovsoft/smartyoutubetv2/common/app/presenters/BrowsePresenter.java b/common/src/main/java/com/liskovsoft/smartyoutubetv2/common/app/presenters/BrowsePresenter.java
-index 94d22bf..c961942 100644
---- a/common/src/main/java/com/liskovsoft/smartyoutubetv2/common/app/presenters/BrowsePresenter.java
-+++ b/common/src/main/java/com/liskovsoft/smartyoutubetv2/common/app/presenters/BrowsePresenter.java
-@@ -40,6 +40,7 @@ import com.liskovsoft.smartyoutubetv2.common.misc.AppDataSourceManager;
- import com.liskovsoft.smartyoutubetv2.common.misc.BrowseProcessorManager;
- import com.liskovsoft.smartyoutubetv2.common.misc.MediaServiceManager;
- import com.liskovsoft.smartyoutubetv2.common.misc.MediaServiceManager.AccountChangeListener;
-+import com.liskovsoft.smartyoutubetv2.common.misc.SilentUpdater;
- import com.liskovsoft.smartyoutubetv2.common.prefs.AccountsData;
- import com.liskovsoft.smartyoutubetv2.common.prefs.BlockedChannelData;
- import com.liskovsoft.smartyoutubetv2.common.prefs.MainUIData;
-@@ -83,6 +84,12 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
-         // Paused because the app went to the background (Home button, TV off), not because the player was opened
-         if (mPausedTimeMs > 0 && !Helpers.isAppInForeground()) {
-             mBackgroundSinceMs = mPausedTimeMs;
-+
-+            // SmartTube+: the app isn't used now - a good moment for a silent update
-+            SilentUpdater silentUpdater = SilentUpdater.instance(getContext());
-+            if (silentUpdater != null) {
-+                silentUpdater.onAppBackground();
-+            }
-         }
-     };
-     private int mBootSectionIndex;
+diff --git a/common/src/main/AndroidManifest.xml b/common/src/main/AndroidManifest.xml
+index cfb7b4e..a662bee 100644
+--- a/common/src/main/AndroidManifest.xml
++++ b/common/src/main/AndroidManifest.xml
+@@ -16,6 +16,8 @@
+     <!-- <uses-permission android:name="android.permission.READ_PRIVILEGED_PHONE_STATE" /> -->
+     <!-- Android 9+: needed to run package uninstaller (ATV, Amazon bride) -->
+     <uses-permission android:name="android.permission.REQUEST_DELETE_PACKAGES"/>
++    <!-- SmartTube+: install own updates without a confirmation (Android 12+) -->
++    <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION"/>
+     <!-- Starting targetSDK 33+, foreground services require explicit permissions in the manifest. -->
+     <!-- NOTE: only works with 'mediaPlayback' type service. Others types will fail. -->
+     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK"/>
 diff --git a/common/src/main/java/com/liskovsoft/smartyoutubetv2/common/app/presenters/SplashPresenter.java b/common/src/main/java/com/liskovsoft/smartyoutubetv2/common/app/presenters/SplashPresenter.java
 index 001043a..b88a891 100644
 --- a/common/src/main/java/com/liskovsoft/smartyoutubetv2/common/app/presenters/SplashPresenter.java
@@ -51,13 +39,15 @@ index 001043a..b88a891 100644
      }
 diff --git a/common/src/main/java/com/liskovsoft/smartyoutubetv2/common/misc/SilentUpdater.java b/common/src/main/java/com/liskovsoft/smartyoutubetv2/common/misc/SilentUpdater.java
 new file mode 100644
-index 0000000..1b43f28
+index 0000000..5b1fc06
 --- /dev/null
 +++ b/common/src/main/java/com/liskovsoft/smartyoutubetv2/common/misc/SilentUpdater.java
-@@ -0,0 +1,308 @@
+@@ -0,0 +1,367 @@
 +package com.liskovsoft.smartyoutubetv2.common.misc;
 +
 +import android.annotation.SuppressLint;
++import android.app.Activity;
++import android.app.Application;
 +import android.app.PendingIntent;
 +import android.content.BroadcastReceiver;
 +import android.content.Context;
@@ -68,6 +58,7 @@ index 0000000..1b43f28
 +import android.content.pm.PackageInstaller;
 +import android.content.pm.PackageManager;
 +import android.os.Build;
++import android.os.Bundle;
 +
 +import androidx.core.content.ContextCompat;
 +
@@ -101,7 +92,8 @@ index 0000000..1b43f28
 +    private static final String PREFS = "smarttubeplus_updater";
 +    private static final String KEY_LAST_CHECK = "last_check";
 +    private static final String KEY_READY_CODE = "ready_version_code";
-+    private static final String KEY_SILENT_FAILED = "silent_failed";
++    private static final String KEY_SILENT_FAILED_OLD = "silent_failed";
++    private static final String KEY_SILENT_FAILED_CODE = "silent_failed_version_code";
 +    private static final String ACTION_STATUS = "org.smarttube.plus.SILENT_UPDATE_STATUS";
 +    private static final long CHECK_INTERVAL_MS = 3 * 60 * 60 * 1_000L;
 +    @SuppressLint("StaticFieldLeak")
@@ -111,10 +103,59 @@ index 0000000..1b43f28
 +    private final ExecutorService mExecutor = Executors.newSingleThreadExecutor();
 +    private boolean mReceiverRegistered;
 +    private volatile boolean mInstalling;
++    private final android.os.Handler mMainHandler = new android.os.Handler(android.os.Looper.getMainLooper());
++    private final Runnable mCheckBackground = () -> {
++        if (!Helpers.isAppInForeground()) {
++            onAppBackground();
++        }
++    };
 +
 +    private SilentUpdater(Context context) {
 +        mContext = context.getApplicationContext();
 +        mPrefs = mContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
++        // Older versions turned silent updates off for good after one refusal
++        mPrefs.edit().remove(KEY_SILENT_FAILED_OLD).apply();
++        registerActivityCallbacks();
++    }
++
++    /** Notices when the whole app goes to the background (Home button, TV off), also from the player */
++    private void registerActivityCallbacks() {
++        if (!(mContext instanceof Application)) {
++            return;
++        }
++        ((Application) mContext).registerActivityLifecycleCallbacks(new Application.ActivityLifecycleCallbacks() {
++            @Override
++            public void onActivityStarted(Activity activity) {
++                mMainHandler.removeCallbacks(mCheckBackground);
++            }
++
++            @Override
++            public void onActivityStopped(Activity activity) {
++                // switching between screens also stops one: check a moment later whether the app is really gone
++                mMainHandler.removeCallbacks(mCheckBackground);
++                mMainHandler.postDelayed(mCheckBackground, 2_000);
++            }
++
++            @Override
++            public void onActivityCreated(Activity activity, Bundle savedInstanceState) {
++            }
++
++            @Override
++            public void onActivityResumed(Activity activity) {
++            }
++
++            @Override
++            public void onActivityPaused(Activity activity) {
++            }
++
++            @Override
++            public void onActivitySaveInstanceState(Activity activity, Bundle outState) {
++            }
++
++            @Override
++            public void onActivityDestroyed(Activity activity) {
++            }
++        });
 +    }
 +
 +    public static SilentUpdater instance(Context context) {
@@ -126,12 +167,12 @@ index 0000000..1b43f28
 +
 +    /**
 +     * Silent updates are possible: Android 12+, the user once allowed SmartTube+ to install apps,
-+     * and Android didn't refuse a silent install before.
++     * and Android didn't refuse a silent install for the installed version (a new version tries again).
 +     */
 +    public boolean isActive() {
 +        return Build.VERSION.SDK_INT >= 31
 +                && mContext.getPackageManager().canRequestPackageInstalls()
-+                && !mPrefs.getBoolean(KEY_SILENT_FAILED, false);
++                && mPrefs.getLong(KEY_SILENT_FAILED_CODE, -1) != getInstalledVersionCode();
 +    }
 +
 +    /** App start: look for a new version and download it (installed later, when the app isn't used) */
@@ -149,6 +190,12 @@ index 0000000..1b43f28
 +        }
 +        mExecutor.execute(() -> {
 +            checkAndDownload(true);
++            try {
++                // give the player a moment to stop (TV off, Home button)
++                Thread.sleep(5_000);
++            } catch (InterruptedException e) {
++                return;
++            }
 +            installIfIdle();
 +        });
 +    }
@@ -346,9 +393,9 @@ index 0000000..1b43f28
 +                mInstalling = false;
 +                int status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE);
 +                if (status == PackageInstaller.STATUS_PENDING_USER_ACTION) {
-+                    // Android wants a confirmation: don't show it now, use the regular update dialog from now on
++                    // Android wants a confirmation: don't show it now, use the regular update dialog until the next version
 +                    Log.e(TAG, "Silent update needs a confirmation: back to the regular update dialog");
-+                    mPrefs.edit().putBoolean(KEY_SILENT_FAILED, true).apply();
++                    mPrefs.edit().putLong(KEY_SILENT_FAILED_CODE, getInstalledVersionCode()).apply();
 +                } else if (status != PackageInstaller.STATUS_SUCCESS) {
 +                    Log.e(TAG, "Silent update failed: %s %s", status, intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE));
 +                    if (status == PackageInstaller.STATUS_FAILURE_INVALID || status == PackageInstaller.STATUS_FAILURE_CONFLICT
