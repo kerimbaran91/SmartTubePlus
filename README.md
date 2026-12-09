@@ -6,6 +6,9 @@ Eigene Version von [SmartTube](https://github.com/yuliskov/SmartTube) für den T
 - **Eigene Update-Funktion:** Die App sucht Updates hier im Repo.
 - **Automatisch aktuell:** Jeden Tag wird geprüft, ob es beim Original neuen Code gibt. Wenn ja, wird SmartTube+ neu gebaut und veröffentlicht. Passt die Korrektur nicht mehr, wird nichts veröffentlicht.
 
+## Vorübergehende Korrekturen
+- `patches/07-temp-fix-video-format-error.patch`: Selbstheilung bei „Das ausgewählte VIDEO-Format wird nicht unterstützt“ (Player-Neustart mit AVC, sonst nächstes Video). Wieder entfernen, sobald SmartTube die Behandlung dieses Fehlers (ErrorFixerController, ERROR_TYPE_RENDERER / RENDERER_INDEX_VIDEO) selbst ändert.
+
 ## Installieren
 Unter [Releases](https://github.com/kerimbaran91/SmartTubePlus/releases) die neueste Datei mit **universal** im Namen nehmen.
 

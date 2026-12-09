@@ -1,0 +1,59 @@
+diff --git a/common/src/main/java/com/liskovsoft/smartyoutubetv2/common/app/models/playback/controllers/ErrorFixerController.java b/common/src/main/java/com/liskovsoft/smartyoutubetv2/common/app/models/playback/controllers/ErrorFixerController.java
+index cf19e80..3b49570 100644
+--- a/common/src/main/java/com/liskovsoft/smartyoutubetv2/common/app/models/playback/controllers/ErrorFixerController.java
++++ b/common/src/main/java/com/liskovsoft/smartyoutubetv2/common/app/models/playback/controllers/ErrorFixerController.java
+@@ -35,6 +35,11 @@ public class ErrorFixerController extends BasePlayerController implements OnLong
+     private VideoLoaderController mVideoLoaderController;
+     private String mSabrErrorFixVideoId;
+     private int mSabrErrorFixAttempts;
++    // SmartTube+ (temporary, until fixed in SmartTube): self-healing for "selected VIDEO format is not supported"
++    private static final int MAX_VIDEO_RENDERER_FIX_ATTEMPTS = 2;
++    private String mRendererErrorVideoId;
++    private int mRendererErrorAttempts;
++    private int mRendererFailedVideos; // videos in a row that didn't play because of it
+ 
+     @Override
+     public void onInit() {
+@@ -152,6 +157,8 @@ public class ErrorFixerController extends BasePlayerController implements OnLong
+     @Override
+     public void onPlay() {
+         Utils.removeCallbacks(mNearEndBufferingCheck);
++        mRendererErrorAttempts = 0; // SmartTube+: the video plays
++        mRendererFailedVideos = 0;
+         mBufferingDetector.onStopBuffering();
+         mSabrErrorFixAttempts = 0;
+     }
+@@ -311,8 +318,32 @@ public class ErrorFixerController extends BasePlayerController implements OnLong
+             getPlayerData().setTempVideoFormat(FormatItem.VIDEO_FHD_AVC_30);
+             if (getPlayerTweaksData().isSWDecoderForced()) {
+                 getPlayerTweaksData().setSWDecoderForced(false);
++            }
++
++            // SmartTube+: a reload keeps the stuck video decoder of the device -> black screen, nothing happens.
++            // Free it with a full engine restart (with AVC). If it still fails, go on to the next video.
++            Video video = getVideo();
++            if (video != null && !Helpers.equals(video.videoId, mRendererErrorVideoId)) {
++                mRendererErrorVideoId = video.videoId;
++                mRendererErrorAttempts = 0;
++            }
++            if (++mRendererErrorAttempts <= MAX_VIDEO_RENDERER_FIX_ATTEMPTS) {
++                Log.d(TAG, "Video renderer error. Restarting the engine with AVC. Attempt: %s", mRendererErrorAttempts);
++                YouTubeServiceManager.instance().invalidateFormatCache(); // also drops a preloaded next video
++                restartEngine = true;
++                showMessage = mRendererErrorAttempts > 1;
+             } else {
+-                restartEngine = false;
++                mRendererErrorAttempts = 0;
++                if (++mRendererFailedVideos >= 3) {
++                    // The device's decoder is broken until a restart: stop here instead of skipping through all videos
++                    Log.d(TAG, "Video renderer error on several videos. Stopping.");
++                    mRendererFailedVideos = 0;
++                    MessageHelpers.showLongMessage(getContext(), errorTitle);
++                    return;
++                }
++                Log.d(TAG, "Video renderer error persists. Going on to the next video...");
++                getMainController().onPlayEnd();
++                return;
+             }
+         } else if (type == PlayerEventListener.ERROR_TYPE_RENDERER && rendererIndex == PlayerEventListener.RENDERER_INDEX_AUDIO) {
+             getPlayerData().setFormat(FormatItem.AUDIO_HQ_MP4A);
