@@ -1,13 +1,19 @@
 {
   "package": {
     "downloadUrlList": [
-      "https://github.com/kerimbaran91/SmartTubePlus/releases/download/v1.8/SmartTubePlus_v1.8_armeabi-v7a.apk"
+      "https://github.com/kerimbaran91/SmartTubePlus/releases/download/v1.9/SmartTubePlus_v1.9_armeabi-v7a.apk"
     ],
     "downloadUrlList_arm64-v8a": [
-      "https://github.com/kerimbaran91/SmartTubePlus/releases/download/v1.8/SmartTubePlus_v1.8_arm64-v8a.apk"
+      "https://github.com/kerimbaran91/SmartTubePlus/releases/download/v1.9/SmartTubePlus_v1.9_arm64-v8a.apk"
     ],
     "downloadUrlList_x86": [
-      "https://github.com/kerimbaran91/SmartTubePlus/releases/download/v1.8/SmartTubePlus_v1.8_x86.apk"
+      "https://github.com/kerimbaran91/SmartTubePlus/releases/download/v1.9/SmartTubePlus_v1.9_x86.apk"
+    ]
+  },
+  "1.9": {
+    "versionCode": 300009,
+    "changelog": [
+      "Test-Version: keine Änderungen, nur zum Prüfen, ob sich Updates von selbst installieren."
     ]
   },
   "1.8": {
