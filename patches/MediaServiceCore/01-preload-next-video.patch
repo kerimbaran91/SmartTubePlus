@@ -55,7 +55,7 @@ index 69c0a61..ba0cd8d 100644
      public MediaItemStoryboard getStoryboard(MediaItem item) {
          return getStoryboard(item.getVideoId());
 diff --git a/youtubeapi/src/main/java/com/liskovsoft/youtubeapi/service/internal/FormatInfoWrapper.kt b/youtubeapi/src/main/java/com/liskovsoft/youtubeapi/service/internal/FormatInfoWrapper.kt
-index 1959910..71c5f96 100644
+index f748085..319ad51 100644
 --- a/youtubeapi/src/main/java/com/liskovsoft/youtubeapi/service/internal/FormatInfoWrapper.kt
 +++ b/youtubeapi/src/main/java/com/liskovsoft/youtubeapi/service/internal/FormatInfoWrapper.kt
 @@ -15,6 +15,10 @@ import com.liskovsoft.youtubeapi.videoinfo.V2.VideoInfoService
@@ -69,8 +69,8 @@ index 1959910..71c5f96 100644
      private val mInnertubeProvider: (AppClient, String, String?) -> MediaItemFormatInfo? =
          { client, videoId, clickTrackingParams -> getFormatInfoInnertube(client, videoId, clickTrackingParams) }
      private val mLegacyProvider: (AppClient, String, String?) -> MediaItemFormatInfo? =
-@@ -57,6 +61,13 @@ internal object FormatInfoWrapper {
-                     return cachedFormatInfo
+@@ -62,6 +66,13 @@ internal object FormatInfoWrapper {
+                     mNextClient = null
                  }
  
 +                // SmartTube+: the next video was loaded in advance
@@ -83,7 +83,7 @@ index 1959910..71c5f96 100644
                  checkSigned()
  
                  val formatInfo = firstPlayable(videoId, clickTrackingParams)
-@@ -72,6 +83,72 @@ internal object FormatInfoWrapper {
+@@ -77,6 +88,72 @@ internal object FormatInfoWrapper {
          }
      }
  
@@ -156,7 +156,7 @@ index 1959910..71c5f96 100644
      @JvmStatic
      fun switchNextClient(force: Boolean) {
          // Try to reset pot cache for the last video
-@@ -92,6 +169,8 @@ internal object FormatInfoWrapper {
+@@ -97,6 +174,8 @@ internal object FormatInfoWrapper {
      @JvmStatic
      fun invalidateCache() {
          mCachedFormatInfo = null
