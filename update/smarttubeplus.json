@@ -1,13 +1,19 @@
 {
   "package": {
     "downloadUrlList": [
-      "https://github.com/kerimbaran91/SmartTubePlus/releases/download/v1.23/SmartTubePlus_v1.23_armeabi-v7a.apk"
+      "https://github.com/kerimbaran91/SmartTubePlus/releases/download/v1.24/SmartTubePlus_v1.24_armeabi-v7a.apk"
     ],
     "downloadUrlList_arm64-v8a": [
-      "https://github.com/kerimbaran91/SmartTubePlus/releases/download/v1.23/SmartTubePlus_v1.23_arm64-v8a.apk"
+      "https://github.com/kerimbaran91/SmartTubePlus/releases/download/v1.24/SmartTubePlus_v1.24_arm64-v8a.apk"
     ],
     "downloadUrlList_x86": [
-      "https://github.com/kerimbaran91/SmartTubePlus/releases/download/v1.23/SmartTubePlus_v1.23_x86.apk"
+      "https://github.com/kerimbaran91/SmartTubePlus/releases/download/v1.24/SmartTubePlus_v1.24_x86.apk"
+    ]
+  },
+  "1.24": {
+    "versionCode": 300024,
+    "changelog": [
+      "Automatisch aktualisiert auf SmartTube 33.08."
     ]
   },
   "1.23": {
